@@ -1,0 +1,128 @@
+<!DOCTYPE html>
+<html lang="zh-TW">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>網頁版 AI 物件偵測體驗</title>
+  
+  <script src="https://cdn.jsdelivr.net/npm/@tensorflow/tfjs"></script>
+  <script src="https://cdn.jsdelivr.net/npm/@tensorflow-models/coco-ssd"></script>
+
+  <style>
+    body { font-family: sans-serif; text-align: center; background: #121212; color: white; margin: 0; padding: 20px; }
+    h1 { color: #00ffcc; font-size: 1.5rem; }
+    .container { position: relative; width: 100%; max-width: 500px; margin: 0 auto; border-radius: 10px; overflow: hidden; }
+    #webcam { width: 100%; height: auto; display: block; }
+    #canvas { position: absolute; top: 0; left: 0; width: 100%; height: 100%; }
+    #status { margin-top: 10px; color: #aaa; }
+  </style>
+</head>
+<body>
+
+  <h1>AI 網頁物件辨識 (人/車/狗)</h1>
+  <div id="status">正在下載 AI 大腦，請稍候...</div>
+
+  <div class="container">
+    <video id="webcam" autoplay playsinline muted></video>
+    <canvas id="canvas"></canvas>
+  </div>
+
+  <script>
+    const video = document.getElementById('webcam');
+    const canvas = document.getElementById('canvas');
+    const ctx = canvas.getContext('2d');
+    const statusDiv = document.getElementById('status');
+    let model = undefined;
+
+    // 1. 偵測裝置並啟動相機 (預設使用後鏡頭 environment 拍外面)
+    async function setupCamera() {
+      const isMobile = /Android|iPhone|iPad|iPod/i.test(navigator.userAgent);
+      const constraints = {
+        video: {
+          facingMode: isMobile ? 'environment' : 'user', // 手機用後鏡頭，電腦用前鏡頭
+          width: { ideal: 640 },
+          height: { ideal: 480 }
+        },
+        audio: false
+      };
+
+      try {
+        const stream = await navigator.mediaDevices.getUserMedia(constraints);
+        video.srcObject = stream;
+        return new Promise((resolve) => {
+          video.onloadedmetadata = () => {
+            canvas.width = video.videoWidth;
+            canvas.height = video.videoHeight;
+            resolve();
+          };
+        });
+      } catch (e) {
+        statusDiv.innerText = "無法開啟相機: " + e.message;
+      }
+    }
+
+    // 2. 核心 AI 預測迴圈
+    async function predictLoop() {
+      // 讓 AI 辨識目前的視訊影格
+      const predictions = await model.detect(video);
+      
+      // 清除畫布
+      ctx.clearRect(0, 0, canvas.width, canvas.height);
+      
+      // 繪製偵測到的每一個物體
+      predictions.forEach(prediction => {
+        const [x, y, width, height] = prediction.bbox;
+        const score = (prediction.score * 100).toFixed(0);
+        const label = prediction.class;
+
+        // 只過濾我們想要的特定物體（人、車、狗、貓、摩托車等）
+        const targetClasses = ['person', 'car', 'dog', 'cat', 'bicycle', 'motorcycle', 'bus', 'truck'];
+        
+        if (targetClasses.includes(label)) {
+          // 畫出偵測框
+          ctx.strokeStyle = '#00ffcc';
+          ctx.lineWidth = 3;
+          ctx.strokeRect(x, y, width, height);
+
+          // 畫出標籤背景
+          ctx.fillStyle = '#00ffcc';
+          ctx.font = 'bold 16px sans-serif';
+          const textWidth = ctx.measureText(`${label} ${score}%`).width;
+          ctx.fillRect(x, y - 25, textWidth + 10, 25);
+
+          // 寫上標籤文字（英文轉親切中文）
+          ctx.fillStyle = '#121212';
+          let chineseLabel = label;
+          if(label === 'person') chineseLabel = '人';
+          if(label === 'car') chineseLabel = '汽車';
+          if(label === 'dog') chineseLabel = '狗';
+          if(label === 'cat') chineseLabel = '貓';
+          if(label === 'truck') chineseLabel = '卡車';
+          if(label === 'bus') chineseLabel = '公車';
+
+          ctx.fillText(`${chineseLabel} ${score}%`, x + 5, y - 7);
+        }
+      });
+
+      // 不斷追蹤下一影格
+      requestAnimationFrame(predictLoop);
+    }
+
+    // 3. 主程式初始化
+    async function init() {
+      // 載入模型
+      model = await cocoSsd.load();
+      statusDiv.innerText = "AI 載入成功！正在啟動相機...";
+      
+      // 啟動相機
+      await setupCamera();
+      statusDiv.innerText = "系統運行中...";
+      
+      // 開始辨識
+      predictLoop();
+    }
+
+    init();
+  </script>
+</body>
+</html>
