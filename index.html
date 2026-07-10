@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>色彩與英漢修正版</title>
+  <title>流暢升級：AI 物件辨識防閃爍版</title>
   
   <script src="https://cdn.jsdelivr.net/npm/@tensorflow/tfjs"></script>
   <script src="https://cdn.jsdelivr.net/npm/@tensorflow-models/coco-ssd"></script>
@@ -19,7 +19,7 @@
 </head>
 <body>
 
-  <h1>AI 網頁物件辨識 (英漢對照版)</h1>
+  <h1>AI 網頁物件辨識 (平滑流暢版)</h1>
   <div id="status">正在下載 AI 大腦，請稍候...</div>
 
   <div class="container">
@@ -34,12 +34,13 @@
     const statusDiv = document.getElementById('status');
     let model = undefined;
 
-    // ==========================================
-    // 【功能升級的核心】：COCO SSD 英漢對照字典
-    // 我幫你整理了最常用的，AI 認得什麼東西，就能找出它的中文名稱！
-    // ==========================================
+    // 【防閃爍核心變數】
+    let frameCount = 0;         // 用來記錄目前是第幾影格
+    let cachedPredictions = []; // 用來存放上一次 AI 辨識成功的舊框資料
+    const skipFrames = 5;       // 每 5 幀才呼叫一次 AI 運算（可自行調整，數字越大越不閃，但太大的話框框會跟不上移動速度）
+
+    // 英漢對照字典
     const labelTranslation = {
-      // 人與生活
       'person': '人',
       'bicycle': '腳踏車',
       'motorcycle': '機車',
@@ -50,7 +51,6 @@
       'handbag': '手提包',
       'tie': '領帶',
       'suitcase': '行李箱',
-      'snowboard': '滑雪板',
       'sports ball': '運動球',
       'kite': '風箏',
       'skateboard': '滑板',
@@ -63,18 +63,13 @@
       'knife': '刀子',
       'spoon': '湯匙',
       'bowl': '碗',
-      
-      // 交通工具
       'car': '汽車',
       'aeroplane': '飛機',
       'traffic light': '紅綠燈',
       'fire hydrant': '消防栓',
       'stop sign': '停車標誌',
-      'parking meter': '停車收費表',
       'bench': '長凳',
       'boat': '船',
-
-      // 動物
       'bird': '鳥',
       'cat': '貓',
       'dog': '狗',
@@ -85,10 +80,9 @@
       'bear': '熊',
       'zebra': '斑馬',
       'giraffe': '長頸鹿',
-
-      // 家居與電器
       'chair': '椅子',
       'sofa': '沙發',
+      'couch': '沙發', // 【功能調整 1】：新增 couch 對應中文
       'potted plant': '盆栽',
       'bed': '床',
       'dining table': '餐桌',
@@ -96,40 +90,23 @@
       'tv': '電視',
       'laptop': '筆電',
       'mouse': '滑鼠',
-      'remote': '遙控器',
+      'remote': '遙樂器',
       'keyboard': '鍵盤',
       'cell phone': '手機',
-      'microwave': '微波爐',
-      'oven': '烤箱',
-      'toaster': '烤麵包機',
-      'sink': '洗手台',
       'refrigerator': '冰箱',
       'clock': '時鐘',
       'vase': '花瓶',
       'scissors': '剪刀',
       'teddy bear': '泰迪熊',
-      'hair drier': '吹風機',
-      'toothbrush': '牙刷',
-      
-      // 其他
-      'banana': '香蕉',
-      'apple': '蘋果',
-      'sandwich': '三明治',
-      'orange': '橘子',
-      'broccoli': '花椰菜',
-      'carrot': '紅蘿蔔',
-      'hot dog': '熱狗',
-      'pizza': '披薩',
-      'donut': '甜甜圈',
-      'cake': '蛋糕'
+      'toothbrush': '牙刷'
     };
 
-    // 1. 偵測裝置並啟動相機 (手機預設使用後鏡頭拍外面)
+    // 1. 啟動相機
     async function setupCamera() {
       const isMobile = /Android|iPhone|iPad|iPod/i.test(navigator.userAgent);
       const constraints = {
         video: {
-          facingMode: isMobile ? 'environment' : 'user', // 手機後鏡頭，電腦前鏡頭
+          facingMode: isMobile ? 'environment' : 'user',
           width: { ideal: 640 },
           height: { ideal: 480 }
         },
@@ -151,22 +128,25 @@
       }
     }
 
-    // 2. 核心 AI 預測迴圈
+    // 2. 核心預測與渲染迴圈
     async function predictLoop() {
-      const predictions = await model.detect(video);
+      // 【功能調整 3】：影格跳躍機制
+      // 只有當計數器可以被 5 整除時，才真正讓 AI 去算。其餘時間直接跳過。
+      if (frameCount % skipFrames === 0) {
+        cachedPredictions = await model.detect(video);
+      }
+      frameCount++; // 計數器累加
+
+      // 清除畫布，準備畫新一幀的畫面框
       ctx.clearRect(0, 0, canvas.width, canvas.height);
       
-      // 在畫面上顯示偵測結果
-      predictions.forEach(prediction => {
+      // 繪製「快取」或「新算出來」的偵測結果
+      cachedPredictions.forEach(prediction => {
         const [x, y, width, height] = prediction.bbox;
         const score = (prediction.score * 100).toFixed(0);
         const englishLabel = prediction.class;
 
-        // 【功能升級的實作】：利用對照字典把英文換成中文
-        // 做法：如果字典裡有這個英文，就用字典裡的中文；沒有的話，就維持英文。
-        const chineseLabel = labelTranslation[englishLabel] || englishLabel;
-        
-        // 如果這個東西根本沒被過濾，就不顯示（防呆用）
+        // 過濾一些不需要的類別
         const ignoredClasses = ['book', 'frisbee'];
         if (ignoredClasses.includes(englishLabel)) return;
 
@@ -175,22 +155,27 @@
         ctx.lineWidth = 4;
         ctx.strokeRect(x, y, width, height);
 
-        // 畫出文字標籤
+        // 準備寫上文字標籤
         ctx.fillStyle = '#00ffcc';
         ctx.font = 'bold 22px -apple-system, BlinkMacSystemFont, sans-serif';
-        
-        // 加上文字陰影，確保不管背景多雜亂都看得到字
         ctx.shadowColor = '#000000';
         ctx.shadowBlur = 8;
         ctx.textAlign = 'left';
 
-        // 【功能升級的核心】：格式換成 "英文 (中文) 百分比"
-        ctx.fillText(`${englishLabel} (${chineseLabel}) ${score}%`, x + 8, y - 12);
-        
-        // 重設陰影
+        // 【功能調整 2】：如果字典裡沒有中文，就不顯示括號 ()
+        const chineseLabel = labelTranslation[englishLabel];
+        let displayText = '';
+        if (chineseLabel) {
+          displayText = `${englishLabel} (${chineseLabel}) ${score}%`;
+        } else {
+          displayText = `${englishLabel} ${score}%`; // 找不到中文時，直接顯示英文＋百分比
+        }
+
+        ctx.fillText(displayText, x + 8, y - 12);
         ctx.shadowBlur = 0;
       });
 
+      // 持續請求下一影格
       requestAnimationFrame(predictLoop);
     }
 
@@ -199,7 +184,7 @@
       model = await cocoSsd.load();
       statusDiv.innerText = "AI 大腦載入完畢，正在啟動相機...";
       await setupCamera();
-      statusDiv.innerText = "系統運行中...請對準人、車、貓、狗或日用品測試！";
+      statusDiv.innerText = "系統運行中...請測試沙發(couch)或移動物體！";
       predictLoop();
     }
 
